@@ -1,0 +1,20 @@
+# Hockey Scoreboard Plugin Dependencies
+
+# Image processing
+Pillow>=12.2.0
+
+# HTTP requests for ESPN API
+requests>=2.33.0
+
+# Timezone handling
+pytz>=2022.1
+
+# URL parsing and retry logic
+urllib3>=2.7.0
+
+# Required LEDMatrix base classes
+# These are imported from the main LEDMatrix installation:
+# - src.plugin_system.base_plugin (BasePlugin)
+# - src.cache_manager (CacheManager)
+# - src.display_manager (DisplayManager)
+
