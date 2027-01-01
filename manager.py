@@ -18,6 +18,7 @@ MAX_STALE_SECONDS = 6 * 3600   # schedules and results stay useful this long
 MAX_LIVE_AGE = 300             # never show a "live" score older than this
 GREY = (150, 150, 150)
 YELLOW = (255, 200, 0)
+GREEN = (0, 220, 0)
 RED = (255, 60, 60)
 
 
@@ -43,6 +44,9 @@ class AHLScoreboardPlugin(BasePlugin):
     def _load_config(self):
         c = self.config
         self.favorites = {str(t).strip().lower() for t in c.get("favorite_teams", []) if str(t).strip()}
+        # List order decides whose result counts when two favorites play each other.
+        self.favorite_order = [str(t).strip().lower() for t in c.get("favorite_teams", [])
+                               if str(t).strip()]
         self.favorites_only = c.get("favorites_only", False)
         self.show = {name: c.get(f"show_{name}", True) for name in ("live", "recent", "upcoming")}
         self.show_logos = c.get("show_logos", True)
@@ -161,6 +165,17 @@ class AHLScoreboardPlugin(BasePlugin):
 
     # ---- choosing games ---------------------------------------------------
 
+    def _result_color(self, game):
+        """Green if the favorite won, red if it lost, yellow for a tie or no favorite."""
+        for favorite in self.favorite_order:
+            for side, other in (("away", "home"), ("home", "away")):
+                t = game[side]
+                names = (t["code"], t["city"], t["nickname"], f"{t['city']} {t['nickname']}")
+                if favorite in (n.lower() for n in names):
+                    ours, theirs = t["goals"], game[other]["goals"]
+                    return GREEN if ours > theirs else RED if ours < theirs else YELLOW
+        return YELLOW
+
     def _is_favorite(self, game):
         names = set()
         for side in ("away", "home"):
@@ -224,7 +239,7 @@ class AHLScoreboardPlugin(BasePlugin):
             extra = game["status_text"].upper()
             final = "F/SO" if "SO" in extra.split() or "SHOOTOUT" in extra or "(SO)" in extra \
                 else "F/OT" if "OT" in extra else "FINAL"
-            return score, YELLOW, final, GREY, LADDER_ARCADE
+            return score, self._result_color(game), final, GREY, LADDER_ARCADE
         if not game["start"]:
             return game["status_text"] or "TBD", YELLOW, "AT", GREY, None
         start = datetime.fromisoformat(game["start"]).astimezone(self._zone())
@@ -245,9 +260,6 @@ class AHLScoreboardPlugin(BasePlugin):
         if logo is None:
             self.draw_fit(team["code"], region)
             return
-        if region.h >= 40:     # tall panel: room for the code under the logo
-            region, label = region.split_v(3, 1, gap=1)
-            self.draw_fit(team["code"], label, color=GREY)
         self.draw_image(logo, region, mode="contain", crop_to_ink=True, cache_key=team["logo"])
 
     def display(self, force_clear=False, display_mode=None):
@@ -268,22 +280,29 @@ class AHLScoreboardPlugin(BasePlugin):
         width, height = self.display_manager.width, self.display_manager.height
         self.display_manager.draw.rectangle((0, 0, width - 1, height - 1), fill=(0, 0, 0))
 
-        area = self.layout.bounds.inset(1)
-        # Records get their own row along the bottom, away left and home right.
+        area = self.layout.bounds
+        # Logo columns: as wide as the panel height, but leave 24+ px for the middle.
+        side = max(8, min(height, int(width * 0.36), (width - 26) // 2))
+        middle_width = width - 2 * side - 2
         records = self.show_records and (game["away"].get("record") or game["home"].get("record"))
-        if records:
-            row = max(7, area.h // 6)
+        row = 6 if height < 48 else 7      # a short row keeps the record font small
+        # Wide panels fit the records between the logos, so logos get the full height.
+        between = records and middle_width >= 56
+
+        below = None
+        if records and not between:
             below = area.bottom_band(row)
-            area = area.top_band(area.h - row - 1)
+            area = area.top_band(area.h - row)
+        left, middle, right = area.split_h(side, middle_width, side, gap=1)
+        self._draw_team(game["away"], left)
+        self._draw_team(game["home"], right)
+        if between:
+            below = middle.bottom_band(row)
+            middle = middle.top_band(middle.h - row - 1)
+        if below:
             away_box, home_box = below.split_h(1, 1, gap=2)
             self.draw_fit(self._record_text(game["away"], away_box.w), away_box, color=GREY, align="left")
             self.draw_fit(self._record_text(game["home"], home_box.w), home_box, color=GREY, align="right")
-
-        # Away logo on the left, home on the right, game details in the middle.
-        side = max(16, min(area.h, int(width * 0.3)))
-        left, middle, right = area.split_h(side, max(1, area.w - 2 * side - 2), side, gap=1)
-        self._draw_team(game["away"], left)
-        self._draw_team(game["home"], right)
 
         main, main_color, status, status_color, ladder = self._lines(game)
         if self.show_date:
